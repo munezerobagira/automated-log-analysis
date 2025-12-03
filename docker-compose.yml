@@ -1,0 +1,117 @@
+version: '3.8'
+
+services:
+  # 1. Log Ingestion & Collection
+  logstash:
+    build: ./logstash
+    container_name: logstash
+    ports:
+      - "5000:5000"
+      - "5000:5000/udp"
+      - "9600:9600"
+    environment:
+      LS_JAVA_OPTS: "-Xmx256m -Xms256m"
+    networks:
+      - log-net
+    depends_on:
+      - elasticsearch
+
+  # Sample Application
+  sample-app:
+    build: ./sample_app
+    container_name: sample-app
+    networks:
+      - log-net
+    depends_on:
+      - logstash
+    ports:
+      - "6500:6500"
+    volumes:
+      - ./sample_app:/app
+
+  # 2. Parsing & Normalization (Handled by Logstash)
+  # parsing-service removed as Logstash handles parsing and Sample App handles generation
+
+
+  # 3. Storage & Archiving
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:7.17.9
+    container_name: elasticsearch
+    environment:
+      - discovery.type=single-node
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+    ports:
+      - "9200:9200"
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    networks:
+      - log-net
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:7.17.9
+    container_name: kibana
+    ports:
+      - "5601:5601"
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+    networks:
+      - log-net
+    depends_on:
+      - elasticsearch
+
+  # 4. Automated Analysis and Detection (AI)
+  analysis-service:
+    build: ./analysis_service
+    container_name: analysis-service
+    environment:
+      - ELASTICSEARCH_HOST=elasticsearch
+      - REDIS_HOST=redis
+      # - OPENAI_API_KEY=${OPENAI_API_KEY} # To be added by user
+    networks:
+      - log-net
+    depends_on:
+      - elasticsearch
+      - redis
+
+
+  # 5. Alerting and Incidence Response
+  alerting-service:
+    build: ./alerting_service
+    container_name: alerting-service
+    environment:
+      - REDIS_HOST=redis
+    networks:
+      - log-net
+    depends_on:
+      - redis
+
+  # 6. Visualization and Management (Custom Dashboard)
+  dashboard:
+    build: ./dashboard
+    container_name: dashboard
+    ports:
+      - "8501:8501"
+    environment:
+      - ELASTICSEARCH_HOST=elasticsearch
+      - ANALYSIS_SERVICE_URL=http://analysis-service:8000
+    networks:
+      - log-net
+    depends_on:
+      - elasticsearch
+      - analysis-service
+
+  # Message Broker / Cache
+  redis:
+    image: redis:alpine
+    container_name: redis
+    ports:
+      - "6379:6379"
+    networks:
+      - log-net
+
+networks:
+  log-net:
+    driver: bridge
+
+volumes:
+  es_data:
