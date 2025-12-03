@@ -11,6 +11,8 @@ services:
       - "9600:9600"
     environment:
       LS_JAVA_OPTS: "-Xmx256m -Xms256m"
+      ELASTICSEARCH_USERNAME: elastic
+      ELASTICSEARCH_PASSWORD: changeme
     networks:
       - log-net
     depends_on:
@@ -40,6 +42,10 @@ services:
     environment:
       - discovery.type=single-node
       - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+      - xpack.security.enabled=true
+      - xpack.security.authc.api_key.enabled=true
+      - ELASTIC_PASSWORD=changeme
+     
     ports:
       - "9200:9200"
     volumes:
@@ -54,6 +60,9 @@ services:
       - "5601:5601"
     environment:
       - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      - ELASTICSEARCH_USERNAME=elastic
+      - ELASTICSEARCH_PASSWORD=changeme
+      - XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY=fhjskloppd678ehkdfdlliverpoolfcr
     networks:
       - log-net
     depends_on:
@@ -65,6 +74,8 @@ services:
     container_name: analysis-service
     environment:
       - ELASTICSEARCH_HOST=elasticsearch
+      - ELASTICSEARCH_USERNAME=elastic
+      - ELASTICSEARCH_PASSWORD=changeme
       - REDIS_HOST=redis
       # - OPENAI_API_KEY=${OPENAI_API_KEY} # To be added by user
     networks:
@@ -93,6 +104,8 @@ services:
       - "8501:8501"
     environment:
       - ELASTICSEARCH_HOST=elasticsearch
+      - ELASTICSEARCH_USERNAME=elastic
+      - ELASTICSEARCH_PASSWORD=changeme
       - ANALYSIS_SERVICE_URL=http://analysis-service:8000
     networks:
       - log-net

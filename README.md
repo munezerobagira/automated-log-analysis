@@ -29,10 +29,10 @@ The system consists of the following services:
 2.  **logstash** (Ports 5000, 9600): Ingests logs from the sample app and other sources, processes them, and sends them to Elasticsearch.
 3.  **elasticsearch** (Port 9200): Stores and indexes the logs.
 4.  **kibana** (Port 5601): Provides a web interface for visualizing and searching logs in Elasticsearch.
-5.  **analysis-service**: An AI-powered service that analyzes logs for anomalies and security threats.
-6.  **alerting-service**: Monitors for critical events and triggers alerts.
+5.  **analysis-service**: A FastAPI-based service that listens to logs via Redis (`parsed_logs` channel). It performs basic anomaly detection (flagging logs containing "error") and publishes alerts to Redis (`alerts` channel) and Elasticsearch (`alerts` index).
+6.  **alerting-service**: A Python script that subscribes to the `alerts` channel on Redis. It simulates sending notifications (e.g., Email, Slack) by printing alert details to the console when an anomaly is detected.
 7.  **dashboard** (Port 8501): A custom dashboard for visualizing analysis results and system status.
-8.  **redis** (Port 6379): Acts as a message broker and cache for the analysis and alerting services.
+8.  **redis** (Port 6379): Acts as a message broker for decoupling log processing and alerting.
 
 ## Sample Application Details
 

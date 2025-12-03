@@ -10,9 +10,14 @@ app = FastAPI()
 # Connect to Redis and Elasticsearch
 redis_host = os.environ.get('REDIS_HOST', 'localhost')
 es_host = os.environ.get('ELASTICSEARCH_HOST', 'localhost')
+es_user = os.environ.get('ELASTICSEARCH_USERNAME', 'elastic')
+es_password = os.environ.get('ELASTICSEARCH_PASSWORD', 'changeme')
 
 r = redis.Redis(host=redis_host, port=6379, db=0)
-es = Elasticsearch([f'http://{es_host}:9200'])
+es = Elasticsearch(
+    [f'http://{es_host}:9200'],
+    basic_auth=(es_user, es_password)
+)
 
 @app.on_event("startup")
 async def startup_event():
