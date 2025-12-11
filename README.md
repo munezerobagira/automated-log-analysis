@@ -17,10 +17,15 @@ This project implements a comprehensive log analysis and alerting system using t
     docker-compose up --build
     ```
 
+
     This command will build the images for the custom services and start all containers defined in `docker-compose.yml`.
 
 4.  Wait for a few moments for all services to initialize. The `sample-app` waits for Logstash to be ready before starting.
 
+5.  Run setup script to initialize Elasticsearch:
+```bash
+docker compose up setup
+``` 
 ## System Architecture
 
 The system consists of the following services:

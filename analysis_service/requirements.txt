@@ -1,7 +1,7 @@
 fastapi
 uvicorn
-redis
+
 elasticsearch
 requests
-openai
+groq
 apscheduler

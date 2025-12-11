@@ -156,6 +156,22 @@ services:
       - elasticsearch
     restart: unless-stopped
 
+  analysis_service:
+    build:
+      context: analysis_service/
+    environment:
+      ELASTICSEARCH_HOST: elasticsearch
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./analysis_service/:/app
+    networks:
+      - elk
+    depends_on:
+      - elasticsearch
+    restart: unless-stopped
+
 networks:
   elk:
     driver: bridge
