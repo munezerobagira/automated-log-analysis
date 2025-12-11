@@ -6,12 +6,15 @@ import sys
 import sqlite3
 from flask import Flask, request, jsonify, g, make_response
 from datetime import datetime
+import json
 
 # --- Logstash Configuration ---
+logging.basicConfig(level=logging.INFO)
 host = 'logstash'
 test_logger = logging.getLogger('python-logstash-logger')
 test_logger.setLevel(logging.INFO)
-test_logger.addHandler(logstash.TCPLogstashHandler(host, 5000, version=1))
+test_logger.addHandler(logstash.TCPLogstashHandler(host, 50000, version=1))
+test_logger.addHandler(logging.StreamHandler(sys.stdout))
 
 # --- Flask Application Setup ---
 app = Flask(__name__)
@@ -46,6 +49,7 @@ def init_db():
         cursor.execute("INSERT OR IGNORE INTO users (username, password) VALUES (?, ?)", ('admin', 'adminpass'))
         cursor.execute("INSERT OR IGNORE INTO users (username, password) VALUES (?, ?)", ('user', 'userpass'))
         db.commit()
+    print("DEBUG: User DB initialized, sending log...")
     test_logger.info("Database initialized with users 'admin' and 'user'.")
 
 # --- Custom Nginx-like Logging ---
@@ -67,9 +71,11 @@ def log_nginx_format(response):
     )
     
     # Log the Nginx-like message, and include other structured data for Logstash
-    test_logger.info(nginx_log_message, extra={
+    print(f"DEBUG: Logging request to Logstash: {nginx_log_message}")
+    test_logger.info(json.dumps({
         'remote_addr': remote_addr,
         'remote_user': remote_user,
+        'src': request.headers.get('X-Forwarded-For', request.remote_addr),
         'time_local': time_local,
         'request_method': request.method,
         'request_path': request.path,
@@ -80,7 +86,7 @@ def log_nginx_format(response):
         'http_referer': http_referer,
         'http_user_agent': http_user_agent,
         'log_type': 'nginx_access' # Custom field to identify this log type in Logstash
-    })
+    }))
     return response
 
 # --- Flask Routes ---
@@ -127,7 +133,7 @@ def login():
             }
 
             if user:
-                test_logger.info(f"User '{username}' logged in successfully.", extra={**log_extra, 'status': 'success'})
+                # test_logger.info(f"User '{username}' logged in successfully.", extra={**log_extra, 'status': 'success'})
                 return jsonify({"message": f"Login successful for user: {user['username']}"}), 200
             else:
                 test_logger.warning(f"Failed login attempt for user '{username}'.", extra={**log_extra, 'status': 'failed'})

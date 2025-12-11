@@ -1,3 +1,7 @@
-FROM docker.elastic.co/logstash/logstash:7.17.9
-RUN rm -f /usr/share/logstash/pipeline/logstash.conf
-COPY pipeline/ /usr/share/logstash/pipeline/
+ARG ELASTIC_VERSION
+
+# https://www.docker.elastic.co/
+FROM docker.elastic.co/logstash/logstash:${ELASTIC_VERSION:-9.2.2}
+
+# Add your logstash plugins setup here
+# Example: RUN logstash-plugin install logstash-filter-json

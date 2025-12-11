@@ -4,6 +4,8 @@ import json
 import os
 import asyncio
 from elasticsearch import Elasticsearch
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from analyzer import AlertAnalyzer
 
 app = FastAPI()
 
@@ -19,10 +21,24 @@ es = Elasticsearch(
     basic_auth=(es_user, es_password)
 )
 
+# Initialize Analyzer and Scheduler
+analyzer = AlertAnalyzer(es)
+scheduler = AsyncIOScheduler()
+
 @app.on_event("startup")
 async def startup_event():
     # Start the background listener
     asyncio.create_task(listen_to_logs())
+    
+    # Start the periodic analysis
+    scheduler.add_job(analyzer.run_analysis_cycle, 'interval', minutes=5)
+    scheduler.start()
+    print("Scheduler started.")
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    scheduler.shutdown()
+    print("Scheduler shut down.")
 
 async def listen_to_logs():
     print("Analysis Service Listening...")
@@ -48,7 +64,8 @@ async def analyze_log(log_data):
             "timestamp": log_data['timestamp'],
             "alert_type": "Anomaly Detected",
             "details": log_data,
-            "severity": "High"
+            "severity": "High",
+            "status": "open" # Initialize status as open
         }
         # Push to Alerting Service via Redis
         r.publish('alerts', json.dumps(alert))

@@ -3,3 +3,5 @@ uvicorn
 redis
 elasticsearch
 requests
+openai
+apscheduler

@@ -9,6 +9,7 @@ st.set_page_config(page_title="Log Analysis Dashboard", layout="wide")
 es_host = os.environ.get('ELASTICSEARCH_HOST', 'localhost')
 es_user = os.environ.get('ELASTICSEARCH_USERNAME', 'elastic')
 es_password = os.environ.get('ELASTICSEARCH_PASSWORD', 'changeme')
+print(es_host)
 
 es = Elasticsearch(
     [f'http://{es_host}:9200'],
@@ -16,6 +17,7 @@ es = Elasticsearch(
 )
 
 st.title("🛡️ Log Analysis & Incident Response System")
+
 
 # Sidebar
 st.sidebar.header("Controls")
@@ -27,21 +29,54 @@ col1, col2, col3 = st.columns(3)
 def get_counts():
     try:
         logs_count = es.count(index="fluentd*", body={"query": {"match_all": {}}})['count']
-        alerts_count = es.count(index="alerts", body={"query": {"match_all": {}}})['count']
+        # Check if alerts index exists first
+        if es.indices.exists(index="alerts"):
+            alerts_count = es.count(index="alerts", body={"query": {"match_all": {}}})['count']
+        else:
+            alerts_count = 0
         return logs_count, alerts_count
-    except:
+    except Exception as e:
+        st.error(f"Error connecting to Elasticsearch: {e}")
         return 0, 0
 
+def get_severity_counts():
+    try:
+        if not es.indices.exists(index="alerts"):
+            return {}
+        
+        res = es.search(index="alerts", body={
+            "size": 0,
+            "aggs": {
+                "severity_counts": {
+                    "terms": {
+                        "field": "severity.keyword"
+                    }
+                }
+            }
+        })
+        buckets = res['aggregations']['severity_counts']['buckets']
+        return {b['key']: b['doc_count'] for b in buckets}
+    except Exception as e:
+        return {}
+
 logs_total, alerts_total = get_counts()
+severity_counts = get_severity_counts()
 
 col1.metric("Total Logs", logs_total)
-col2.metric("Total Alerts", alerts_total)
+col2.metric("Security Alerts", alerts_total)
 col3.metric("System Status", "Online")
+
+# Severity Breakdown
+if severity_counts:
+    st.subheader("⚠️ Alert Severity Breakdown")
+    cols = st.columns(len(severity_counts))
+    for idx, (severity, count) in enumerate(severity_counts.items()):
+        cols[idx].metric(f"{severity} Severity", count)
 
 # Recent Alerts
 st.subheader("🚨 Recent Alerts")
 try:
-    res = es.search(index="alerts", body={"query": {"match_all": {}}, "sort": [{"timestamp": "desc"}], "size": 10})
+    res = es.search(index="", body={"query": {"match_all": {}}, "sort": [{"timestamp": "desc"}], "size": 10})
     alerts = [hit['_source'] for hit in res['hits']['hits']]
     if alerts:
         st.table(pd.DataFrame(alerts))
@@ -53,7 +88,7 @@ except Exception as e:
 # Recent Logs
 st.subheader("📜 Recent Logs")
 try:
-    res = es.search(index="fluentd*", body={"query": {"match_all": {}}, "sort": [{"@timestamp": "desc"}], "size": 10})
+    res = es.search(index="*", body={"query": {"match_all": {}}, "sort": [{"@timestamp": "desc"}], "size": 10})
     logs = [hit['_source'] for hit in res['hits']['hits']]
     if logs:
         st.dataframe(pd.DataFrame(logs))
@@ -63,4 +98,4 @@ except Exception as e:
     st.warning(f"Could not fetch logs (Index might not exist yet): {e}")
 
 time.sleep(refresh_rate)
-st.experimental_rerun()
+

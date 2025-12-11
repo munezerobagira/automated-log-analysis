@@ -1,130 +1,164 @@
-version: '3.8'
-
 services:
-  # 1. Log Ingestion & Collection
-  logstash:
-    build: ./logstash
-    container_name: logstash
-    ports:
-      - "5000:5000"
-      - "5000:5000/udp"
-      - "9600:9600"
+
+  # The 'setup' service runs a one-off script which initializes users inside
+  # Elasticsearch — such as 'logstash_internal' and 'kibana_system' — with the
+  # values of the passwords defined in the '.env' file. It also creates the
+  # roles required by some of these users.
+  #
+  # This task only needs to be performed once, during the *initial* startup of
+  # the stack. Any subsequent run will reset the passwords of existing users to
+  # the values defined inside the '.env' file, and the built-in roles to their
+  # default permissions.
+  #
+  # By default, it is excluded from the services started by 'docker compose up'
+  # due to the non-default profile it belongs to. To run it, either provide the
+  # '--profile=setup' CLI flag to Compose commands, or "up" the service by name
+  # such as 'docker compose up setup'.
+  setup:
+    profiles:
+      - setup
+    build:
+      context: setup/
+      args:
+        ELASTIC_VERSION: ${ELASTIC_VERSION}
+    init: true
+    volumes:
+      - ./setup/entrypoint.sh:/entrypoint.sh:ro,Z
+      - ./setup/lib.sh:/lib.sh:ro,Z
+      - ./setup/roles:/roles:ro,Z
     environment:
-      LS_JAVA_OPTS: "-Xmx256m -Xms256m"
-      ELASTICSEARCH_USERNAME: elastic
-      ELASTICSEARCH_PASSWORD: changeme
-    networks:
-      - log-net
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:-}
+      LOGSTASH_INTERNAL_PASSWORD: ${LOGSTASH_INTERNAL_PASSWORD:-}
+      KIBANA_SYSTEM_PASSWORD: ${KIBANA_SYSTEM_PASSWORD:-}
+      METRICBEAT_INTERNAL_PASSWORD: ${METRICBEAT_INTERNAL_PASSWORD:-}
+      FILEBEAT_INTERNAL_PASSWORD: ${FILEBEAT_INTERNAL_PASSWORD:-}
+      HEARTBEAT_INTERNAL_PASSWORD: ${HEARTBEAT_INTERNAL_PASSWORD:-}
+      MONITORING_INTERNAL_PASSWORD: ${MONITORING_INTERNAL_PASSWORD:-}
+      BEATS_SYSTEM_PASSWORD: ${BEATS_SYSTEM_PASSWORD:-}
+    network_mode: service:elasticsearch
     depends_on:
       - elasticsearch
 
-  # Sample Application
-  sample-app:
-    build: ./sample_app
-    container_name: sample-app
-    networks:
-      - log-net
-    depends_on:
-      - logstash
-    ports:
-      - "6500:6500"
-    volumes:
-      - ./sample_app:/app
+  # The 'kibana-genkeys' service runs a one-off command which generates and
+  # prints encryption keys for Kibana.
+  #
+  # By default, it is excluded from the services started by 'docker compose up'
+  # due to the non-default profile it belongs to. To run it, either provide the
+  # '--profile=setup' CLI flag to Compose commands, or "up" the service by name
+  # such as 'docker compose up kibana-genkeys'.
+  kibana-genkeys:
+    profiles:
+      - setup
+    build:
+      context: kibana/
+      args:
+        ELASTIC_VERSION: ${ELASTIC_VERSION}
+    command:
+      - bin/kibana-encryption-keys
+      - generate
+    network_mode: none
 
-  # 2. Parsing & Normalization (Handled by Logstash)
-  # parsing-service removed as Logstash handles parsing and Sample App handles generation
-
-
-  # 3. Storage & Archiving
   elasticsearch:
-    image: docker.elastic.co/elasticsearch/elasticsearch:7.17.9
-    container_name: elasticsearch
-    environment:
-      - discovery.type=single-node
-      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
-      - xpack.security.enabled=true
-      - xpack.security.authc.api_key.enabled=true
-      - ELASTIC_PASSWORD=changeme
-     
-    ports:
-      - "9200:9200"
+    build:
+      context: elasticsearch/
+      args:
+        ELASTIC_VERSION: ${ELASTIC_VERSION}
     volumes:
-      - es_data:/usr/share/elasticsearch/data
-    networks:
-      - log-net
-
-  kibana:
-    image: docker.elastic.co/kibana/kibana:7.17.9
-    container_name: kibana
+      - ./elasticsearch/config/elasticsearch.yml:/usr/share/elasticsearch/config/elasticsearch.yml:ro,Z
+      - elasticsearch:/usr/share/elasticsearch/data:Z
     ports:
-      - "5601:5601"
+      - 9200:9200
+      - 9300:9300
     environment:
-      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
-      - ELASTICSEARCH_USERNAME=elastic
-      - ELASTICSEARCH_PASSWORD=changeme
-      - XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY=fhjskloppd678ehkdfdlliverpoolfcr
+      node.name: elasticsearch
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+      # Bootstrap password.
+      # Used to initialize the keystore during the initial startup of
+      # Elasticsearch. Ignored on subsequent runs.
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:-}
+      # Use single node discovery in order to disable production mode and avoid bootstrap checks.
+      # see: https://www.elastic.co/docs/deploy-manage/deploy/self-managed/bootstrap-checks
+      discovery.type: single-node
     networks:
-      - log-net
+      - elk
+    restart: unless-stopped
+
+  logstash:
+    build:
+      context: logstash/
+      args:
+        ELASTIC_VERSION: ${ELASTIC_VERSION}
+    volumes:
+      - ./logstash/config/logstash.yml:/usr/share/logstash/config/logstash.yml:ro,Z
+      - ./logstash/pipeline:/usr/share/logstash/pipeline:ro,Z
+    ports:
+      - 5044:5044
+      - 50000:50000/tcp
+      - 50000:50000/udp
+      - 9600:9600
+    environment:
+      LS_JAVA_OPTS: -Xms256m -Xmx256m
+      LOGSTASH_INTERNAL_PASSWORD: ${LOGSTASH_INTERNAL_PASSWORD:-}
+    networks:
+      - elk
     depends_on:
       - elasticsearch
+    restart: unless-stopped
 
-  # 4. Automated Analysis and Detection (AI)
-  analysis-service:
-    build: ./analysis_service
-    container_name: analysis-service
+  sample_app:
+    build:
+      context: sample_app/
+      args:
+        ELASTIC_VERSION: ${ELASTIC_VERSION}
+    ports:
+      - 6500:6500
     environment:
-      - ELASTICSEARCH_HOST=elasticsearch
-      - ELASTICSEARCH_USERNAME=elastic
-      - ELASTICSEARCH_PASSWORD=changeme
-      - REDIS_HOST=redis
-      # - OPENAI_API_KEY=${OPENAI_API_KEY} # To be added by user
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:-}
     networks:
-      - log-net
+      - elk
     depends_on:
       - elasticsearch
-      - redis
-
-
-  # 5. Alerting and Incidence Response
-  alerting-service:
-    build: ./alerting_service
-    container_name: alerting-service
-    environment:
-      - REDIS_HOST=redis
-    networks:
-      - log-net
-    depends_on:
-      - redis
-
-  # 6. Visualization and Management (Custom Dashboard)
+    volumes:
+      - ./sample_app/:/app
+    restart: unless-stopped
   dashboard:
-    build: ./dashboard
-    container_name: dashboard
+    build:
+      context: dashboard/
+      args:
+        ELASTIC_VERSION: ${ELASTIC_VERSION}
     ports:
       - "8501:8501"
     environment:
-      - ELASTICSEARCH_HOST=elasticsearch
-      - ELASTICSEARCH_USERNAME=elastic
-      - ELASTICSEARCH_PASSWORD=changeme
-      - ANALYSIS_SERVICE_URL=http://analysis-service:8000
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:-}
+      ELASTICSEARCH_HOST: ${ELASTICSEARCH_HOST:-}
     networks:
-      - log-net
+      - elk
     depends_on:
       - elasticsearch
-      - analysis-service
-
-  # Message Broker / Cache
-  redis:
-    image: redis:alpine
-    container_name: redis
+    volumes:
+      - ./dashboard/:/app
+    restart: unless-stopped
+  
+  kibana:
+    build:
+      context: kibana/
+      args:
+        ELASTIC_VERSION: ${ELASTIC_VERSION}
+    volumes:
+      - ./kibana/config/kibana.yml:/usr/share/kibana/config/kibana.yml:ro,Z
     ports:
-      - "6379:6379"
+      - 5601:5601
+    environment:
+      KIBANA_SYSTEM_PASSWORD: ${KIBANA_SYSTEM_PASSWORD:-}
     networks:
-      - log-net
+      - elk
+    depends_on:
+      - elasticsearch
+    restart: unless-stopped
 
 networks:
-  log-net:
+  elk:
     driver: bridge
 
 volumes:
-  es_data:
+  elasticsearch:
