@@ -1,39 +1,53 @@
-import os
 import json
+import logging
+import os
+from datetime import datetime
+from typing import Any
+
 from elasticsearch import Elasticsearch
 from groq import Groq
-from datetime import datetime, timedelta
+
+
+logger = logging.getLogger(__name__)
+
 
 class AlertAnalyzer:
     def __init__(self, es_client: Elasticsearch):
         self.es = es_client
-        self.groq_api_key = os.environ.get('GROQ_API_KEY')
+        self.groq_api_key = os.environ.get("GROQ_API_KEY")
+        self.duplicate_window = os.environ.get("ALERT_DUPLICATE_WINDOW", "now-1m")
+        self.bruteforce_threshold = int(os.environ.get("BRUTEFORCE_THRESHOLD", "5"))
+        self.client: Groq | None = None
+
         if self.groq_api_key:
             self.client = Groq(api_key=self.groq_api_key)
         else:
-            print("Warning: GROQ_API_KEY not set. AI analysis will be skipped.")
-            self.client = None
+            logger.warning("GROQ_API_KEY not set. AI analysis will be skipped.")
 
-    def create_alert(self, alert_type, description, log_data):
-        """Creates an alert in the 'alerts' index if a similar one doesn't exist recently."""
-        # Check for duplication to avoid spamming
-        # Simple check: search for alerts of same type in last minute
+    def create_alert(self, alert_type: str, description: str, log_data: dict[str, Any]) -> None:
+        """Create an alert unless a recent duplicate already exists."""
+        if not alert_type or not description:
+            logger.warning("Skipping alert creation due to missing alert_type or description")
+            return
+
         query = {
             "query": {
                 "bool": {
                     "must": [
                         {"match": {"alert_type": alert_type}},
-                        {"range": {"timestamp": {"gte": "now-1m"}}}
+                        {"range": {"timestamp": {"gte": self.duplicate_window}}},
                     ]
                 }
             }
         }
+
         try:
             duplicates = self.es.search(index="alerts", body=query)
-            print(f"Skipping duplicate alert: {alert_type}", flush=True)
+            if duplicates.get("hits", {}).get("hits"):
+                logger.info("Skipping duplicate alert: %s", alert_type)
+                return
         except Exception as e:
-            # Index might not exist yet
-            pass
+            logger.debug("Duplicate check failed, continuing alert creation: %s", e)
 
         alert = {
             "timestamp": datetime.utcnow().isoformat(),
@@ -41,69 +55,67 @@ class AlertAnalyzer:
             "description": description,
             "source_log": log_data,
             "status": "open",
-            "severity": "high"
+            "severity": "high",
         }
-        
+
         try:
             self.es.index(index="alerts", document=alert)
-            print(f"Created new alert: {alert_type}")
+            logger.info("Created new alert: %s", alert_type)
         except Exception as e:
-            print(f"Failed to create alert: {e}")
+            logger.exception("Failed to create alert %s: %s", alert_type, e)
 
-    def detect_anomalies(self):
-        """Query recent logs to detect attacks."""
-        print("Running detection logic...")
-        # Look for SQL Injection patterns in logs
-        # This simulates a "Rule Engine"
+    def detect_anomalies(self) -> None:
+        """Query recent logs and create alerts for suspicious patterns."""
+        logger.info("Running detection logic")
 
-        # SQL Injection Detection
         query_sqli = {
             "query": {
                 "bool": {
                     "should": [
                         {"match": {"message": "union select"}},
                         {"match": {"message": "sleep("}},
-                        {"match": {"message": "or 1=1"}}
+                        {"match": {"message": "or 1=1"}},
                     ],
-                    "minimum_should_match": 1
+                    "minimum_should_match": 1,
                 }
             }
         }
+
         try:
             response = self.es.search(index="logs-*", body=query_sqli)
-            for hit in response['hits']['hits']:
-                log = hit['_source']
-                self.create_alert("SQL Injection Attempt",
-                                  f"Potential SQL Injection detected in log: {log.get('message', 'N/A')}",
-                                  log)
+            for hit in response.get("hits", {}).get("hits", []):
+                log = hit.get("_source", {})
+                self.create_alert(
+                    "SQL Injection Attempt",
+                    f"Potential SQL Injection detected in log: {log.get('message', 'N/A')}",
+                    log,
+                )
         except Exception as e:
-            print(f"Detection Error (SQLi): {e}", flush=True)
+            logger.exception("Detection error (SQLi): %s", e)
 
-        # 2. Brute Force Detection
-        # Check for multiple failures from same IP (simplified: just check for failed status)
         query_bf = {
             "query": {
                 "bool": {
                     "must": [
                         {"match": {"log_type": "app_event"}},
                         {"match": {"status": "failed"}},
-                        {"range": {"@timestamp": {"gte": "now-1m"}}}
+                        {"range": {"@timestamp": {"gte": self.duplicate_window}}},
                     ]
                 }
             }
         }
 
         try:
-            hits = self.es.search(index="logs-*", body=query_bf)['hits']['hits']
-            if len(hits) > 5: # Threshold
-                 self.create_alert("Brute Force Attack",
-                                  f"Multiple failed logins detected ({len(hits)} attempts)",
-                                  hits[0]['_source']) # Attach sample log
+            hits = self.es.search(index="logs-*", body=query_bf).get("hits", {}).get("hits", [])
+            if len(hits) > self.bruteforce_threshold:
+                self.create_alert(
+                    "Brute Force Attack",
+                    f"Multiple failed logins detected ({len(hits)} attempts)",
+                    hits[0].get("_source", {}),
+                )
         except Exception as e:
-             print(f"Detection Error (BF): {e}", flush=True)
+            logger.exception("Detection error (BF): %s", e)
 
-        # 3. Directory Traversal Detection
-        # Look for patterns like '../' or '..\ ' in URL paths or messages
         query_dt = {
             "query": {
                 "bool": {
@@ -111,58 +123,61 @@ class AlertAnalyzer:
                         {"wildcard": {"url_path.keyword": "*../*"}},
                         {"wildcard": {"url_path.keyword": "*..\\*"}},
                         {"wildcard": {"message.keyword": "*../*"}},
-                        {"wildcard": {"message.keyword": "*..\\*"}}
+                        {"wildcard": {"message.keyword": "*..\\*"}},
                     ],
                     "minimum_should_match": 1,
                     "filter": [
-                        {"range": {"@timestamp": {"gte": "now-1m"}}}
-                    ]
+                        {"range": {"@timestamp": {"gte": self.duplicate_window}}}
+                    ],
                 }
             }
         }
 
         try:
             response = self.es.search(index="logs-*", body=query_dt)
-            if response['hits']['hits']:
-                first_hit = response['hits']['hits'][0]['_source']
-                self.create_alert("Directory Traversal Attempt",
-                                  f"Directory traversal pattern detected in log: {first_hit.get('url_path', first_hit.get('message', 'N/A'))}",
-                                  first_hit)
+            hits = response.get("hits", {}).get("hits", [])
+            if hits:
+                first_hit = hits[0].get("_source", {})
+                self.create_alert(
+                    "Directory Traversal Attempt",
+                    "Directory traversal pattern detected in log: "
+                    f"{first_hit.get('url_path', first_hit.get('message', 'N/A'))}",
+                    first_hit,
+                )
         except Exception as e:
-            print(f"Detection Error (DT): {e}", flush=True)
-    def fetch_open_alerts(self):
+            logger.exception("Detection error (DT): %s", e)
+
+    def fetch_open_alerts(self) -> list[dict[str, Any]]:
         """Fetch open alerts from Elasticsearch."""
         query = {
             "query": {
                 "bool": {
                     "must_not": [
-                        {"term": {"status.keyword": "closed"}}
+                        {"term": {"status.keyword": "closed"}},
                     ]
                 }
             }
         }
-        
+
         try:
             response = self.es.search(index="alerts", body=query, size=10)
-            return response['hits']['hits']
+            return response.get("hits", {}).get("hits", [])
         except Exception as e:
-            print(f"Error fetching alerts: {e}")
+            logger.exception("Error fetching alerts: %s", e)
             return []
 
-    def analyze_alert(self, alert_doc):
+    def analyze_alert(self, alert_doc: dict[str, Any]) -> None:
         """Analyze a single alert using Groq."""
         if not self.client:
             return
 
-        alert = alert_doc['_source']
-        if "ai_analysis" in alert: # Skip if already analyzed
+        alert = alert_doc.get("_source", {})
+        if "ai_analysis" in alert:
             return
 
-        alert_id = alert_doc['_id']
-        
-        print(f"Analyzing alert {alert_id}: {alert.get('alert_type', 'Unknown')}")
+        alert_id = alert_doc.get("_id", "unknown")
+        logger.info("Analyzing alert %s: %s", alert_id, alert.get("alert_type", "Unknown"))
 
-        # Construct prompt
         prompt = f"""
         You are a SOC analyst working on ElasticSearch LogStash and Kibana. Analyze the following alert and its details.
         
@@ -185,54 +200,59 @@ class AlertAnalyzer:
                 messages=[
                     {
                         "role": "system",
-                        "content": "You are a helpful security assistant. You must output valid JSON."
+                        "content": "You are a helpful security assistant. You must output valid JSON.",
                     },
                     {
                         "role": "user",
-                        "content": prompt
-                    }
+                        "content": prompt,
+                    },
                 ],
-                model="openai/gpt-oss-20b", 
+                model="openai/gpt-oss-20b",
                 response_format={"type": "json_object"},
             )
-            
-            content = chat_completion.choices[0].message.content
-            analysis = json.loads(content)
-            
-            self.handle_analysis_result(alert_id, alert, analysis)
-            
-        except Exception as e:
-            print(f"Error analyzing alert {alert_id}: {e}")
 
-    def handle_analysis_result(self, alert_id, alert, analysis):
+            content = chat_completion.choices[0].message.content
+            if not content:
+                logger.warning("Empty AI response for alert %s", alert_id)
+                return
+
+            analysis = json.loads(content)
+
+            self.handle_analysis_result(alert_id, alert, analysis)
+
+        except json.JSONDecodeError as e:
+            logger.error("Invalid AI JSON for alert %s: %s", alert_id, e)
+        except Exception as e:
+            logger.exception("Error analyzing alert %s: %s", alert_id, e)
+
+    def handle_analysis_result(
+        self, alert_id: str, alert: dict[str, Any], analysis: dict[str, Any]
+    ) -> None:
         """Take action based on analysis."""
-        print(f"Analysis result for {alert_id}: {analysis}")
-        
-        # Update alert with analysis
+        logger.info("Analysis result for %s: %s", alert_id, analysis)
+
         update_doc = {
             "doc": {
                 "ai_analysis": analysis
             }
         }
-        
+
         if analysis.get("action") == "Close":
             update_doc["doc"]["status"] = "closed"
-            print(f"Auto-closing alert {alert_id}")
+            logger.info("Auto-closing alert %s", alert_id)
 
         try:
             self.es.update(index="alerts", id=alert_id, body=update_doc)
         except Exception as e:
-            print(f"Error updating alert {alert_id}: {e}")
+            logger.exception("Error updating alert %s: %s", alert_id, e)
 
-    def run_analysis_cycle(self):
+    def run_analysis_cycle(self) -> None:
         """Main entry point for the periodic task."""
-        print("Starting analysis cycle...")
-        
-        # 1. Detect
+        logger.info("Starting analysis cycle")
+
         self.detect_anomalies()
-        
-        # 2. Analyze
+
         alerts = self.fetch_open_alerts()
-        print(f"Found {len(alerts)} open alerts.")
+        logger.info("Found %s open alerts", len(alerts))
         for alert in alerts:
             self.analyze_alert(alert)

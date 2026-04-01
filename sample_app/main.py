@@ -1,7 +1,6 @@
 import logging
 import logstash
 import time
-import random
 import sys
 import sqlite3
 from flask import Flask, request, jsonify, g, make_response
@@ -49,7 +48,6 @@ def init_db():
         cursor.execute("INSERT OR IGNORE INTO users (username, password) VALUES (?, ?)", ('admin', 'adminpass'))
         cursor.execute("INSERT OR IGNORE INTO users (username, password) VALUES (?, ?)", ('user', 'userpass'))
         db.commit()
-    print("DEBUG: User DB initialized, sending log...")
     test_logger.info("Database initialized with users 'admin' and 'user'.")
 
 # --- Custom Nginx-like Logging ---
@@ -71,7 +69,6 @@ def log_nginx_format(response):
     )
     
     # Log the Nginx-like message, and include other structured data for Logstash
-    print(f"DEBUG: Logging request to Logstash: {nginx_log_message}")
     test_logger.info(json.dumps({
         'remote_addr': remote_addr,
         'remote_user': remote_user,
@@ -118,17 +115,15 @@ def login():
 
         db = get_db()
         cursor = db.cursor()
-
-        # VULNERABLE TO SQL INJECTION
-        query = f"SELECT * FROM users WHERE username = '{username}' AND password = '{password}'"
+        query = "SELECT * FROM users WHERE username = ? AND password = ?"
         
         try:
-            cursor.execute(query)
+            cursor.execute(query, (username, password))
             user = cursor.fetchone()
 
             log_extra = {
                 'username_input': username, 'password_input': password,
-                'sql_query': query,
+                'sql_query': "parameterized",
                 'log_type': 'app_event'
             }
 
@@ -141,14 +136,15 @@ def login():
         except sqlite3.Error as e:
             test_logger.error(f"SQL Error during login attempt: {e}", extra={
                 'username_input': username, 'password_input': password,
-                'sql_query': query,
+                'sql_query': "parameterized",
                 'error_message': str(e),
                 'status': 'sql_error',
                 'log_type': 'app_event'
             })
-            return jsonify({"message": f"An internal database error occurred: {e}"}), 500
+            return jsonify({"message": "An internal database error occurred."}), 500
     else:
         test_logger.info("Login page accessed (GET request).", extra={'log_type': 'app_event'})
+        return jsonify({"message": "Use GET /login?username=...&password=... to authenticate."}), 200
        
 
 # --- Main execution ---

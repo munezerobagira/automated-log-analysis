@@ -1,9 +1,10 @@
 import urllib.request
 import urllib.parse
+import urllib.error
 import time
 import random
 import logging
-import json
+from typing import Any
 
 # Configuration
 BASE_URL = "http://localhost:6500"
@@ -13,7 +14,7 @@ NUM_REQUESTS = 20
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
-def make_request(url, params=None):
+def make_request(url: str, params: dict[str, str] | None = None) -> tuple[int | None, str | None]:
     try:
         if params:
             query_string = urllib.parse.urlencode(params)
@@ -29,7 +30,7 @@ def make_request(url, params=None):
         logger.error(f"Request failed: {e}")
         return None, None
 
-def run_sql_injection():
+def run_sql_injection() -> None:
     logger.info("--- Starting SQL Injection Simulation ---")
     payloads = [
         "' OR '1'='1",
@@ -52,7 +53,7 @@ def run_sql_injection():
             logger.info(f"Failed to login with payload: {username}")
         time.sleep(1)
 
-def run_brute_force():
+def run_brute_force() -> None:
     logger.info("--- Starting Brute Force Simulation ---")
     target_user = "admin"
     passwords = ["123456", "password", "admin123", "qwerty", "letmein"]
@@ -69,7 +70,7 @@ def run_brute_force():
             logger.info("Login failed.")
         time.sleep(0.5)
 
-def run_directory_traversal():
+def run_directory_traversal() -> None:
     logger.info("--- Starting Directory Traversal Simulation ---")
     payloads = [
         "../../etc/passwd",

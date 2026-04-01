@@ -1,68 +1,79 @@
-# Log Analysis & Alerting System
+# Automated Log Analysis and Alerting
 
-This project implements a comprehensive log analysis and alerting system using the ELK stack (Elasticsearch, Logstash, Kibana) along with custom services for automated analysis and visualization. It includes a vulnerable sample application to generate logs for testing and demonstration purposes.
+This project demonstrates deploying an ELK stack with an automated security agent that works 24/7 reviewing logs. Built with ELK, Redis, and custom Python services, it ingests application logs, detects suspicious behaviors, generates alerts, and visualizes activity for incident response demos.
 
-## Prerequisites
+## Why this project
 
--   [Docker](https://www.docker.com/get-started)
--   [Docker Compose](https://docs.docker.com/compose/install/)
+- Demonstrates end-to-end log-driven detection and alerting.
+- Combines rule-based anomaly detection with optional AI-assisted triage.
+- Uses an always-on analysis agent that continuously reviews incoming logs.
 
-## How to Run
+## Documentation
 
-1.  Clone the repository (if you haven't already).
-2.  Navigate to the project directory.
-3.  Start the services using Docker Compose:
+- Quick demo flow: [QUICKSTART.md](QUICKSTART.md)
+- Full setup guide: [SETUP.md](SETUP.md)
+- System design: [ARCHITECTURE.md](ARCHITECTURE.md)
+- Testing and quality: [TESTING.md](TESTING.md)
+- Contribution standards: [CONTRIBUTING.md](CONTRIBUTING.md)
 
-    ```bash
-    docker-compose up --build
-    ```
+## Core stack
 
+- Elasticsearch: indexed storage for logs and alerts
+- Logstash: ingestion and normalization pipeline
+- Kibana: investigative UI for queries and dashboards
+- Redis: pub/sub event transport for alert fan-out
+- analysis_service: periodic detection and optional AI triage
+- alerting_service: alert subscriber and notifier stub
+- dashboard: Streamlit metrics and alert visibility
+- sample_app: event source generating realistic security signals
 
-    This command will build the images for the custom services and start all containers defined in `docker-compose.yml`.
+## Quick start
 
-4.  Wait for a few moments for all services to initialize. The `sample-app` waits for Logstash to be ready before starting.
+1. Start services:
 
-5.  Run setup script to initialize Elasticsearch:
 ```bash
-docker compose up setup
-``` 
-## System Architecture
+docker compose up --build -d
+```
 
-The system consists of the following services:
+2. Initialize setup profile:
 
-1.  **sample-app** (Port 6500): A vulnerable Flask application that generates logs.
-2.  **logstash** (Ports 5000, 9600): Ingests logs from the sample app and other sources, processes them, and sends them to Elasticsearch.
-3.  **elasticsearch** (Port 9200): Stores and indexes the logs.
-4.  **kibana** (Port 5601): Provides a web interface for visualizing and searching logs in Elasticsearch.
-5.  **analysis-service**: A FastAPI-based service that listens to logs via Redis (`parsed_logs` channel). It performs basic anomaly detection (flagging logs containing "error") and publishes alerts to Redis (`alerts` channel) and Elasticsearch (`alerts` index).
-6.  **alerting-service**: A Python script that subscribes to the `alerts` channel on Redis. It simulates sending notifications (e.g., Email, Slack) by printing alert details to the console when an anomaly is detected.
-7.  **dashboard** (Port 8501): A custom dashboard for visualizing analysis results and system status.
-8.  **redis** (Port 6379): Acts as a message broker for decoupling log processing and alerting.
+```bash
+docker compose --profile=setup up setup
+```
 
-## Sample Application Details
+3. Generate events:
 
-The **sample-app** is a Python Flask application designed to demonstrate security vulnerabilities and log generation.
+```bash
+python attack_simulation.py
+```
 
--   **Base URL**: `http://localhost:6500`
--   **Routes**:
-    -   `/`: Home page.
-    -   `/login`: A login page vulnerable to SQL Injection.
+4. Validate alerts:
 
-### How it Works
+```bash
+python generate_test_alert.py
+```
 
-1.  **Logging**: The app is configured to send structured logs to Logstash via TCP on port 5000. It logs:
-    -   **Nginx-like Access Logs**: Every request is logged with details like remote address, user agent, status code, etc.
-    -   **Application Events**: Login attempts (success/failure) and SQL errors are logged with specific details.
+## Service URLs
 
-2.  **Vulnerability**: The `/login` endpoint is intentionally vulnerable to SQL Injection.
-    -   **Normal Usage**: You can log in with `admin`/`adminpass` or `user`/`userpass`.
-    -   **Exploit**: You can bypass authentication using SQL injection payloads in the username field, e.g., `' OR '1'='1`.
+- Sample App: http://localhost:6500
+- Kibana: http://localhost:5601
+- Dashboard: http://localhost:8501
+- Elasticsearch: http://localhost:9200
 
-    When you interact with the app, especially when attempting SQL injection, the app generates detailed logs that are captured by the system for analysis.
+## Security notes
 
-## Accessing Services
+- Elasticsearch authentication is required and provided through environment variables.
+- Secrets should never be hardcoded.
+- SQL authentication path in sample_app is parameterized to prevent injection.
 
--   **Sample App**: [http://localhost:6500](http://localhost:6500)
--   **Kibana**: [http://localhost:5601](http://localhost:5601)
--   **Custom Dashboard**: [http://localhost:8501](http://localhost:8501)
--   **Elasticsearch**: [http://localhost:9200](http://localhost:9200)
+## Quality gates
+
+Run before submission:
+
+```bash
+black --check .
+ruff check .
+mypy analysis_service alerting_service dashboard sample_app attack_simulation.py generate_test_alert.py
+pytest
+bandit -r analysis_service alerting_service dashboard sample_app -ll
+```

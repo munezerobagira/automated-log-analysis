@@ -1,7 +1,6 @@
-fastapi
-uvicorn
-
-elasticsearch
-requests
-groq
-apscheduler
+fastapi==0.115.0
+uvicorn==0.30.6
+elasticsearch==8.15.1
+requests==2.32.3
+groq==0.11.0
+APScheduler==3.10.4

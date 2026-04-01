@@ -1,0 +1,40 @@
+[tool.black]
+line-length = 100
+target-version = ["py311"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+exclude = [".venv", "__pycache__"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["analysis_service", "alerting_service", "dashboard", "sample_app"]
+
+[tool.mypy]
+python_version = "3.11"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+check_untyped_defs = true
+no_implicit_optional = true
+strict_equality = true
+exclude = "(^setup/|^extensions/|^elasticsearch/|^kibana/|^logstash/)"
+
+[[tool.mypy.overrides]]
+module = ["streamlit", "logstash", "apscheduler.*", "groq", "elasticsearch", "redis"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+minversion = "7.0"
+addopts = "-q"
+testpaths = [
+  "analysis_service"
+]
+
+[tool.bandit]
+exclude_dirs = [".venv", "tests", "setup", "extensions"]
+skips = ["B101"]

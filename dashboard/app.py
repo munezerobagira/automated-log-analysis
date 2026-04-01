@@ -3,13 +3,17 @@ from elasticsearch import Elasticsearch
 import os
 import pandas as pd
 import time
+from typing import Any
 
 st.set_page_config(page_title="Log Analysis Dashboard", layout="wide")
 
 es_host = os.environ.get('ELASTICSEARCH_HOST', 'localhost')
 es_user = os.environ.get('ELASTICSEARCH_USERNAME', 'elastic')
-es_password = os.environ.get('ELASTICSEARCH_PASSWORD', 'changeme')
-print(es_host)
+es_password = os.environ.get('ELASTICSEARCH_PASSWORD')
+
+if not es_password:
+    st.error('ELASTICSEARCH_PASSWORD must be set.')
+    st.stop()
 
 es = Elasticsearch(
     [f'http://{es_host}:9200'],
@@ -28,7 +32,7 @@ col1, col2, col3 = st.columns(3)
 
 def get_counts():
     try:
-        logs_count = es.count(index="fluentd*", body={"query": {"match_all": {}}})['count']
+        logs_count = es.count(index="logs-*", body={"query": {"match_all": {}}})['count']
         # Check if alerts index exists first
         if es.indices.exists(index="alerts"):
             alerts_count = es.count(index="alerts", body={"query": {"match_all": {}}})['count']
@@ -57,6 +61,7 @@ def get_severity_counts():
         buckets = res['aggregations']['severity_counts']['buckets']
         return {b['key']: b['doc_count'] for b in buckets}
     except Exception as e:
+        st.warning(f"Could not load severity counts: {e}")
         return {}
 
 logs_total, alerts_total = get_counts()
@@ -76,12 +81,15 @@ if severity_counts:
 # Recent Alerts
 st.subheader("🚨 Recent Alerts")
 try:
-    res = es.search(index="", body={"query": {"match_all": {}}, "sort": [{"timestamp": "desc"}], "size": 10})
-    alerts = [hit['_source'] for hit in res['hits']['hits']]
-    if alerts:
-        st.table(pd.DataFrame(alerts))
+    if not es.indices.exists(index="alerts"):
+        st.info("No alerts index found yet.")
     else:
-        st.info("No alerts found.")
+        res = es.search(index="alerts", body={"query": {"match_all": {}}, "sort": [{"timestamp": "desc"}], "size": 10})
+        alerts = [hit['_source'] for hit in res['hits']['hits']]
+        if alerts:
+            st.table(pd.DataFrame(alerts))
+        else:
+            st.info("No alerts found.")
 except Exception as e:
     st.error(f"Could not fetch alerts: {e}")
 

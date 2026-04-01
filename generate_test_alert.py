@@ -2,9 +2,16 @@ from elasticsearch import Elasticsearch
 import datetime
 import os
 
+es_host = os.environ.get('ELASTICSEARCH_HOST', 'localhost')
+es_user = os.environ.get('ELASTICSEARCH_USERNAME', 'elastic')
+es_password = os.environ.get('ELASTICSEARCH_PASSWORD')
+
+if not es_password:
+    raise RuntimeError('ELASTICSEARCH_PASSWORD must be set')
+
 es = Elasticsearch(
-    ['http://localhost:9200'],
-    basic_auth=('elastic', 'changeme')
+    [f'http://{es_host}:9200'],
+    basic_auth=(es_user, es_password)
 )
 
 alert = {
